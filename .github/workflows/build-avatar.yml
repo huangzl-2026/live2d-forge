@@ -78,11 +78,13 @@ jobs:
           ASSET="live2d-forge-v0.1.0-linux-x86_64"
           DEST="$RUNNER_TEMP/l2d"
           mkdir -p "$DEST"
-          curl -fsSL "$BASE/${ASSET}.tar.gz" -o "$DEST/pkg.tar.gz"
+          # Keep the official asset filename: SHA256SUMS.txt matches by filename,
+          # and `sha256sum -c --ignore-missing` exits 1 if nothing matches.
+          curl -fsSL "$BASE/${ASSET}.tar.gz" -o "$DEST/${ASSET}.tar.gz"
           curl -fsSL "$BASE/SHA256SUMS.txt"  -o "$DEST/SHA256SUMS.txt"
           cd "$DEST"
           sha256sum -c --ignore-missing SHA256SUMS.txt
-          tar -xzf pkg.tar.gz
+          tar -xzf "${ASSET}.tar.gz"
           chmod +x "$ASSET/live2d-forge"
           "$DEST/$ASSET/live2d-forge" --help | head -40
           echo "L2D=$DEST/$ASSET/live2d-forge" >> "$GITHUB_ENV"
