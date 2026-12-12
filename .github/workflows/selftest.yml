@@ -1,0 +1,29 @@
+name: selftest
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: env
+        run: |
+          uname -a
+          ldd --version | head -1
+          nproc
+      - name: fetch-cli
+        run: |
+          set -euo pipefail
+          VER=v0.1.0
+          BASE="https://github.com/pengx17/live2d-forge/releases/download/${VER}"
+          ASSET="live2d-forge-v0.1.0-linux-x86_64"
+          DEST="$RUNNER_TEMP/l2d"
+          mkdir -p "$DEST" && cd "$DEST"
+          curl -fsSL "$BASE/${ASSET}.tar.gz" -o pkg.tar.gz
+          curl -fsSL "$BASE/SHA256SUMS.txt" -o SHA256SUMS.txt
+          echo "--- sha256sum -c ---"
+          sha256sum -c --ignore-missing SHA256SUMS.txt
+          tar -xzf pkg.tar.gz
+          chmod +x "$ASSET/live2d-forge"
+          echo "--- cli --help ---"
+          "$DEST/$ASSET/live2d-forge" --help
