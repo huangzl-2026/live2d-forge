@@ -1,0 +1,121 @@
+name: build-live2d-avatar
+
+# What this does:
+#   Runs the official linux-x86_64 prebuilt CLI on an ubuntu-24.04 runner to compile
+#   a single character portrait into a .k2d bundle. No local Linux / WSL / Docker needed.
+#
+# Where to put it: .github/workflows/build-avatar.yml in YOUR fork.
+# Required secret: GEMINI_API_KEY (used by the nb3 backend and by --vlm auto).
+#
+# Why the repo root matters: `verify` reads qa_bank/qa_rubric.json and
+# qa_bank/misses.jsonl via relative paths (see src/main.pion:354-355), so the
+# checkout must be the full upstream repo, not a minimal one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      portrait:
+        description: "Repo-relative path to the portrait PNG (1024px+, square or tall)"
+        required: true
+        type: string
+        default: "portrait.png"
+      backend:
+        description: "Decomposition backend (runners have no GPU, so only nb3 works)"
+        required: true
+        type: choice
+        default: "nb3"
+        options:
+          - nb3
+      vlm:
+        description: "VLM critic: auto | gemini | openai | off"
+        required: false
+        type: string
+        default: "auto"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-avatar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout full repo
+        uses: actions/checkout@v4
+
+      - name: Environment self-check
+        run: |
+          set -euo pipefail
+          echo "kernel: $(uname -a)"
+          echo "glibc : $(ldd --version | head -1)"
+          echo "cpu   : $(nproc) vCPU"
+          df -h / | tail -1
+          if [ ! -f "${{ inputs.portrait }}" ]; then
+            echo "::error::portrait not found at '${{ inputs.portrait }}' - upload it to the repo first."
+            exit 1
+          fi
+          file "${{ inputs.portrait }}" || true
+
+      - name: Require GEMINI_API_KEY
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "::error::Missing secret GEMINI_API_KEY. Settings -> Secrets and variables -> Actions -> New repository secret."
+            exit 1
+          fi
+          echo "GEMINI_API_KEY is set (value not printed)"
+
+      - name: Download and verify prebuilt CLI
+        run: |
+          set -euo pipefail
+          VER="v0.1.0"
+          BASE="https://github.com/pengx17/live2d-forge/releases/download/${VER}"
+          ASSET="live2d-forge-v0.1.0-linux-x86_64"
+          DEST="$RUNNER_TEMP/l2d"
+          mkdir -p "$DEST"
+          curl -fsSL "$BASE/${ASSET}.tar.gz" -o "$DEST/pkg.tar.gz"
+          curl -fsSL "$BASE/SHA256SUMS.txt"  -o "$DEST/SHA256SUMS.txt"
+          cd "$DEST"
+          sha256sum -c --ignore-missing SHA256SUMS.txt
+          tar -xzf pkg.tar.gz
+          chmod +x "$ASSET/live2d-forge"
+          "$DEST/$ASSET/live2d-forge" --help | head -40
+          echo "L2D=$DEST/$ASSET/live2d-forge" >> "$GITHUB_ENV"
+
+      - name: Build .k2d (one shot)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          NAME="$(basename "${{ inputs.portrait }}" .png)"
+          "$L2D" run "${{ inputs.portrait }}" -o "out/${NAME}.k2d" \
+            --backend "${{ inputs.backend }}" --vlm "${{ inputs.vlm }}" 2>&1 | tee "out/build.log"
+
+      - name: Probe the bundle
+        if: always()
+        run: |
+          NAME="$(basename "${{ inputs.portrait }}" .png)"
+          if [ -f "out/${NAME}.k2d" ]; then
+            "$L2D" probe "out/${NAME}.k2d" 2>&1 | tee -a out/build.log
+            echo "::notice::Generated out/${NAME}.k2d - download it from the live2d-avatar artifact."
+          else
+            echo "::warning::No .k2d produced - read out/build.log"
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live2d-avatar
+          path: |
+            out/
+            .avatar_forge/
+            nb3_work/
+          if-no-files-found: warn
+          retention-days: 14
